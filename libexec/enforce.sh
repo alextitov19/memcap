@@ -1429,7 +1429,9 @@ mc_sims_idle_stamp() { printf '%s/%s\n' "$(mc_sims_idle_dir)" "$1"; }
 mc_sim_is_target() {
   local pid="$1" cmd="$2"
   [ -n "$cmd" ] || return 1
-  printf '%s' "$cmd" | grep -Eq "$MC_SIM_KILL_PATTERN" || return 1
+  # Not -q: grep exiting at the first match could SIGPIPE printf, and pipefail
+  # would turn that into "no match" (SC2337). Reading all input removes the race.
+  printf '%s' "$cmd" | grep -E "$MC_SIM_KILL_PATTERN" >/dev/null || return 1
   # `kill -0` as a PERMISSION test, which is the one question it actually
   # answers well. It is wrong for liveness (mc_pid_alive above) and right here:
   # a process memcap cannot signal is not a candidate, and pretending otherwise
@@ -1592,7 +1594,7 @@ mc_reap_sims() {
     # target set. Recorded PER PID with its command line, because that command
     # line carries the UDID: the pid's own idle clock is the readiness of exactly
     # one device, and of no other.
-    if printf '%s' "$cmd" | grep -Eq "$MC_SIM_IOS_EXE" && ! mc_pid_is_evidence "$pid"; then
+    if printf '%s' "$cmd" | grep -E "$MC_SIM_IOS_EXE" >/dev/null && ! mc_pid_is_evidence "$pid"; then
       ios_ready_map="${ios_ready_map}${pid} ${cmd}
 "
     fi

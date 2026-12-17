@@ -17,6 +17,11 @@
   fields give the age of the most recent signal, cancellation, simulator
   shutdown and environment stop, and a termination report names the most
   recent one when the 30-minute window is empty.
+- Remove a theoretical race in three `| grep -q` checks (the simulator target
+  and readiness patterns, and `memcap service` status). Under `pipefail`, grep
+  exiting at its first match could make the writer's SIGPIPE read as "no
+  match". grep now reads all of its input; matches and exit codes are
+  unchanged. Flagged by shellcheck's new SC2337.
 
 ## v0.32.7 — 2026-11-01
 
