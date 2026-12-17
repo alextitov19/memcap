@@ -180,7 +180,7 @@ mc_service_status() {
   label="$(mc_launchagent_label)"
   if [ -f "$plist" ]; then
     echo "memcap LaunchAgent: $plist"
-    if "$(mc_launchctl_bin)" list 2>/dev/null | grep -q "$label"; then
+    if "$(mc_launchctl_bin)" list 2>/dev/null | grep "$label" >/dev/null; then
       echo "  loaded"
     else
       echo "  NOT LOADED -- run: memcap service install"

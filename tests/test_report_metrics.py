@@ -210,6 +210,17 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(facts["memcap_simulator_shutdowns_30m"], 1)
         self.assertEqual(facts["memcap_cancellations_30m"], 1)
         self.assertEqual(facts["memcap_environment_stops_30m"], 1)
+        # Ages have no window: the oldest signal is outside 30 minutes but the
+        # newest one still sets the age.
+        self.assertEqual(facts["memcap_last_signal_seconds"], 1000)
+        self.assertEqual(facts["memcap_last_simulator_shutdown_seconds"], 500)
+        self.assertEqual(facts["memcap_last_cancellation_seconds"], 100)
+        self.assertEqual(facts["memcap_last_environment_stop_seconds"], 50)
+        (self.state / "enforcement-actions").write_text("4000 signal\n")
+        facts = metrics.enforcement_facts(self.state, now=10000)
+        self.assertEqual(facts["memcap_signals_30m"], 0)
+        self.assertEqual(facts["memcap_last_signal_seconds"], 6000)
+        self.assertNotIn("memcap_last_simulator_shutdown_seconds", facts)
         self.assertNotIn("secret", json.dumps(facts))
         self.assertEqual(metrics.sanitize(facts), facts)
 

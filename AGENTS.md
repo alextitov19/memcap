@@ -352,6 +352,11 @@ capture and deletes its records. Tests use temporary state and fake commands;
 trace failures must never alter admission, cancellation or workload exit status.
 Do not paste raw trace contents into GitHub issues or release notes.
 
+`ARCHIVED_KINDS` in `report.py` (queue waits, queued light commands, polling, and
+terminations within two hours of a memcap action) are tradeoffs the owner chose to
+keep on 2026-12-16. They are archived locally, never published. Do not move a
+category in or out of that set without the owner.
+
 `report.py` publishes only after explicit reporting consent; memory pause state
 is unrelated and must remain unchanged. Default/EOF setup consent is no. Keep
 numeric allowlisting, fixed categories, private drafts, same-host GitHub URLs,

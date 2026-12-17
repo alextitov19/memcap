@@ -26,6 +26,19 @@ KINDS = {
     "lightweight-queued": "Lightweight inspection delayed by the workload queue",
     "polling-overhead": "Queue polling disrupted productive agent work",
 }
+# Known costs of memcap's safety policy that the owner has chosen to keep: queue
+# waits and polling, and terminations memcap itself caused. These reports are
+# archived on this Mac instead of opening GitHub issues. Every other category
+# still publishes after consent.
+ARCHIVED_KINDS = {"lightweight-queued", "queue-stall", "polling-overhead"}
+ARCHIVE_ACTION_SECONDS = 7200
+ARCHIVE_KEEP = 500
+LAST_ACTIONS = {
+    "memcap_last_signal_seconds": "process signal",
+    "memcap_last_cancellation_seconds": "queued-job cancellation",
+    "memcap_last_simulator_shutdown_seconds": "simulator shutdown",
+    "memcap_last_environment_stop_seconds": "environment stop",
+}
 CONTEXTS = {
     "repository-search",
     "file-read",
@@ -236,6 +249,14 @@ class Reporter:
             raise ValueError("invalid report attempts")
         return data
 
+    @staticmethod
+    def trim_archive(directory):
+        # Only memcap-named report files are removed; keep the newest ARCHIVE_KEEP.
+        names = sorted(p.name for p in directory.iterdir()
+                       if re.fullmatch(r"[0-9]{8}T[0-9]{12}Z-[0-9a-f]{20}\.md", p.name))
+        for name in names[:-ARCHIVE_KEEP]:
+            (directory / name).unlink(missing_ok=True)
+
     def save(self, ledger):
         write_private(self.directory / "ledger.json", json.dumps(ledger) + "\n")
 
@@ -282,13 +303,22 @@ class Reporter:
         action_keys = ("memcap_signals_30m", "memcap_cancellations_30m",
                        "memcap_simulator_shutdowns_30m", "memcap_environment_stops_30m")
         acted = ""
+        latest = min(((facts[key], label) for key, label in LAST_ACTIONS.items() if key in facts),
+                     default=None)
         if kind == "unexpected-termination" and all(key in facts for key in action_keys):
             if not any(facts[key] for key in action_keys):
                 acted = ("Memcap recorded no process signal, cancellation, simulator shutdown or "
-                         "environment stop of its own in the 30 minutes before this report.\n\n")
+                         "environment stop of its own in the 30 minutes before this report.")
+                if latest:
+                    acted += (f" Its most recent recorded action was a {latest[1]} "
+                              f"{latest[0] // 60} minutes before this report.")
+                acted += "\n\n"
             else:
                 acted = ("Memcap recorded enforcement actions of its own in the 30 minutes before "
                          "this report; see the `memcap_*_30m` counts.\n\n")
+        archived = kind in ARCHIVED_KINDS or (
+            kind == "unexpected-termination" and latest is not None
+            and latest[0] <= ARCHIVE_ACTION_SECONDS)
         body = (
             f"{marker}\n## Agent-reported observation\n\n{KINDS[kind]}. This is a suspected problem, not a confirmed root cause.\n\n"
             f"{acted}"
@@ -315,7 +345,9 @@ class Reporter:
             "Unknown/missing decisions are counted in `blocked_unknown`. "
             "`memcap_*_30m` count memcap's own actions in the 30 minutes before the report: process signals, "
             "queued-job cancellations, simulator shutdowns and watchdog stops of finished environments "
-            "(a runner stopping its own environment after the workload is not counted).\n\n"
+            "(a runner stopping its own environment after the workload is not counted). "
+            "`memcap_last_*_seconds` give the age of memcap's most recent retained action of each kind, "
+            "with no window.\n\n"
             "`agent_reported_wait_seconds`, when present, is supplied by the reporting agent; "
             "the reporter did not independently time it. A successful command can still suffer a latency regression.\n\n"
             f"```json\n{json.dumps(facts, sort_keys=True, indent=2)}\n```\n\n"
@@ -330,6 +362,15 @@ class Reporter:
         evidence = capture_evidence(self.directory.parent, now=now, operation=operation)
         if evidence:
             result['local_evidence'] = evidence
+        if archived and not dry_run:
+            archive = self.directory / "archive" / (
+                datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                + f"-{fingerprint}.md")
+            write_private(archive, body)
+            self.trim_archive(archive.parent)
+            return {**result, "status": "archived", "archive": str(archive),
+                    "message": "Known tradeoff of memcap's safety policy. Archived on this Mac, "
+                               "not published. Continue your work; do not refile."}
         if dry_run or not self.enabled():
             return result
         try:

@@ -107,15 +107,15 @@ class ReportTests(unittest.TestCase):
     def test_operation_selection_is_local_only_and_not_a_dedup_dimension(self):
         self.reporter.consent(True)
         with patch('incident_evidence.capture', return_value='/private/fixture') as capture:
-            first=self.reporter.report('lightweight-queued', operation='tool_private_id')
+            first=self.reporter.report('integration', operation='tool_private_id')
             self.assertEqual(capture.call_args.kwargs['operation'],'tool_private_id')
-            second=self.reporter.report('lightweight-queued', operation='different_private_id')
+            second=self.reporter.report('integration', operation='different_private_id')
         self.assertEqual(first['status'],'published')
         self.assertEqual(second['status'],'deduplicated')
         self.assertNotIn('tool_private_id',self.github.issues[0]['body'])
         self.assertNotIn('different_private_id',Path(second['draft']).read_text())
         with self.assertRaises(ValueError):
-            self.reporter.report('lightweight-queued', operation='raw command /private')
+            self.reporter.report('integration', operation='raw command /private')
 
     def test_opt_in_publishes_once_and_other_install_contributes_once(self):
         self.reporter.consent(True)
@@ -191,7 +191,7 @@ class ReportTests(unittest.TestCase):
     def test_no_publication_quota_across_categories_or_contexts(self):
         self.reporter.consent(True)
         count = 0
-        for kind in self.mod.KINDS:
+        for kind in sorted(set(self.mod.KINDS) - self.mod.ARCHIVED_KINDS):
             for context in [None, *sorted(self.mod.CONTEXTS)]:
                 self.assertEqual(
                     self.reporter.report(kind, context=context)["status"], "published"
@@ -235,7 +235,7 @@ class ReportTests(unittest.TestCase):
             "command": "SECRET_COMMAND",
         }
         self.reporter.consent(True)
-        self.reporter.report("queue-stall")
+        self.reporter.report("measurement")
         body = self.github.issues[0]["body"]
         self.assertIn('"physical_memory_kb": 25165824', body)
         self.assertIn('"blocked_budget": 2', body)
@@ -245,11 +245,69 @@ class ReportTests(unittest.TestCase):
     def test_lightweight_queue_delay_is_reportable_without_a_command_failure(self):
         self.reporter.consent(True)
         result = self.reporter.report("lightweight-queued", wait_seconds=120)
-        self.assertEqual(result["status"], "published")
-        body = self.github.issues[0]["body"]
+        self.assertEqual(result["status"], "archived")
+        body = Path(result["archive"]).read_text()
         self.assertIn('"agent_reported_wait_seconds": 120', body)
         self.assertIn("lightweight-queued", body)
         self.assertNotIn("SECRET", body)
+
+    def test_accepted_tradeoff_categories_archive_locally_and_never_reach_github(self):
+        self.reporter.consent(True)
+        paths = []
+        for kind in sorted(self.mod.ARCHIVED_KINDS):
+            for _ in range(2):
+                self.now += 1
+                result = self.reporter.report(kind, context="heavy-work")
+                self.assertEqual(result["status"], "archived")
+                paths.append(Path(result["archive"]))
+        self.assertEqual(self.github.gets, 0)
+        self.assertFalse(self.github.issues)
+        self.assertFalse(self.github.comments)
+        # Every snapshot is kept, not overwritten like the per-fingerprint draft.
+        self.assertEqual(len(set(paths)), len(paths))
+        self.assertTrue(all(p.is_file() for p in paths))
+        self.assertEqual(paths[0].stat().st_mode & 0o777, 0o600)
+        # Dry runs still only draft.
+        self.assertEqual(self.reporter.report("queue-stall", dry_run=True)["status"], "draft")
+
+    def test_archive_keeps_only_the_newest_reports(self):
+        with patch.object(self.mod, "ARCHIVE_KEEP", 3):
+            results = []
+            for _ in range(5):
+                self.now += 1
+                results.append(self.reporter.report("queue-stall"))
+        archive = Path(results[0]["archive"]).parent
+        self.assertEqual(sorted(p.name for p in archive.iterdir()),
+                         sorted(Path(r["archive"]).name for r in results[2:]))
+
+    def termination(self, actions):
+        state = self.root / "one" / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "enforcement-actions").write_text(
+            "".join(f"{self.now - age} {kind}\n" for age, kind in actions))
+        metrics = importlib.import_module("report_metrics")
+        self.reporter.snapshot = lambda: metrics.enforcement_facts(state, now=self.now)
+        self.reporter.consent(True)
+        return self.reporter.report("unexpected-termination")
+
+    def test_termination_after_a_memcap_action_is_archived_even_outside_30_minutes(self):
+        result = self.termination([(3000, "signal")])
+        self.assertEqual(result["status"], "archived")
+        body = Path(result["archive"]).read_text()
+        self.assertIn("recorded no process signal", body)
+        self.assertIn("most recent recorded action was a process signal 50 minutes", body)
+        self.assertIn('"memcap_last_signal_seconds": 3000', body)
+        self.assertFalse(self.github.issues)
+
+    def test_termination_without_a_recent_memcap_action_still_publishes(self):
+        result = self.termination([(10800, "simulator")])
+        self.assertEqual(result["status"], "published")
+        body = self.github.issues[0]["body"]
+        self.assertIn("most recent recorded action was a simulator shutdown 180 minutes", body)
+        self.reporter.directory.joinpath("ledger.json").unlink()
+        self.github.issues.clear()
+        self.assertEqual(self.termination([])["status"], "published")
+        self.assertNotIn("most recent recorded action", self.github.issues[0]["body"])
 
     def test_invalid_agent_wait_observations_never_publish(self):
         self.reporter.consent(True)

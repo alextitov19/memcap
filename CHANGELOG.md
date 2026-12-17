@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.32.8 — 2026-12-16
+
+- Archive reports of accepted tradeoffs on this Mac instead of opening GitHub
+  issues. Most agent reports described costs of memcap's safety policy that
+  the owner has decided to keep: queue waits (`queue-stall`), queued light
+  commands (`lightweight-queued`), polling (`polling-overhead`), and processes
+  or simulators that memcap itself stopped. Those categories, and any
+  `unexpected-termination` report filed within two hours of a memcap action,
+  now save a timestamped copy under `~/.local/state/memcap/reports/archive/`
+  (newest 500 kept) and return `archived`. Other categories publish as before.
+  Nothing about admission, reservations, measurement or enforcement changed.
+- Reports now say how long ago memcap last acted. The `memcap_*_30m` counts
+  only covered 30 minutes, so a report about a dev server memcap had stopped
+  50 minutes earlier said memcap did nothing. New `memcap_last_*_seconds`
+  fields give the age of the most recent signal, cancellation, simulator
+  shutdown and environment stop, and a termination report names the most
+  recent one when the 30-minute window is empty.
+- Remove a theoretical race in three `| grep -q` checks (the simulator target
+  and readiness patterns, and `memcap service` status). Under `pipefail`, grep
+  exiting at its first match could make the writer's SIGPIPE read as "no
+  match". grep now reads all of its input; matches and exit codes are
+  unchanged. Flagged by shellcheck's new SC2337.
+
 ## v0.32.7 — 2026-11-01
 
 - Keep a simulator booted while an agent's queued job names it. The idle
