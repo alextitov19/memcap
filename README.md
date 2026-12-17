@@ -135,6 +135,15 @@ waiting for a user reminder, a failed command or proof of root cause:
 - `polling-overhead`: repeated polling, output-file reads or stop-hook loops waste
   time or agent usage.
 
+Reports in these three categories, and `unexpected-termination` reports filed
+within two hours of a memcap signal, cancellation, simulator shutdown or
+environment stop, are **archived on this Mac** instead of published. They record
+known costs of memcap's safety policy (queue waits, polling, and memcap's own
+kills and shutdowns), so they are kept for later analysis under
+`~/.local/state/memcap/reports/archive/` (newest 500) without opening GitHub
+issues. The result status is `archived`. Every other category still publishes
+after opt-in.
+
 **A command that eventually succeeds can still have a reportable latency regression.**
 Do not dismiss delayed lightweight inspection as normal waiting merely because
 memcap has a capacity reason. Waiting for genuinely heavy work alone, or a simulator

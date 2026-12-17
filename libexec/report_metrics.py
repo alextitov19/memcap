@@ -76,6 +76,10 @@ FACTS = {
     "memcap_cancellations_30m",
     "memcap_simulator_shutdowns_30m",
     "memcap_environment_stops_30m",
+    "memcap_last_signal_seconds",
+    "memcap_last_cancellation_seconds",
+    "memcap_last_simulator_shutdown_seconds",
+    "memcap_last_environment_stop_seconds",
 } | {"blocked_" + reason for reason in BLOCKERS} | {"blocked_" + reason + "_ms" for reason in BLOCKERS} | {"waiting_classification_" + str(code) for code in range(6)}
 
 
@@ -220,11 +224,20 @@ ENFORCEMENT_KINDS = {
     "simulator": "memcap_simulator_shutdowns_30m",
     "environment": "memcap_environment_stops_30m",
 }
+# Age of the most recent retained action of each kind, without a window: an agent
+# may report a kill well after it happened.
+LAST_ENFORCEMENT = {
+    "signal": "memcap_last_signal_seconds",
+    "cancel": "memcap_last_cancellation_seconds",
+    "simulator": "memcap_last_simulator_shutdown_seconds",
+    "environment": "memcap_last_environment_stop_seconds",
+}
 
 
 def enforcement_facts(state, now=None, window=1800):
-    """Counts of memcap's own actions in the last 30 minutes. Missing file = none
-    recorded; an unreadable or symlinked file omits the counts (unknown)."""
+    """Counts of memcap's own actions in the last 30 minutes, plus the age of the
+    most recent retained action of each kind. Missing file = none recorded; an
+    unreadable or symlinked file omits the counts (unknown)."""
     now = time.time() if now is None else now
     path = state / "enforcement-actions"
     counts = dict.fromkeys(ENFORCEMENT_KINDS.values(), 0)
@@ -243,8 +256,13 @@ def enforcement_facts(state, now=None, window=1800):
         parts = line.split()
         if len(parts) != 2 or parts[1] not in ENFORCEMENT_KINDS or not parts[0].isdigit():
             continue
-        if 0 <= now - int(parts[0]) <= window:
+        age = int(now - int(parts[0]))
+        if age < 0:
+            continue
+        if age <= window:
             counts[ENFORCEMENT_KINDS[parts[1]]] += 1
+        key = LAST_ENFORCEMENT[parts[1]]
+        counts[key] = min(age, counts.get(key, age))
     return counts
 
 
